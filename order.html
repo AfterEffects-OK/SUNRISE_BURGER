@@ -87,9 +87,24 @@
             </a>
         </div>
 
-        <div class="text-center mb-10">
+        <div class="text-center mb-8">
             <h2 class="text-3xl font-en tracking-wider mb-2">ONLINE ORDER</h2>
             <p class="text-sm text-zinc-500 font-sans">ご注文フォーム</p>
+        </div>
+
+        <!-- 直前の注文QRコード再表示バナー（2時間以内のみ表示） -->
+        <div id="reopenOrderBanner" class="hidden mb-6 bg-white border-2 border-gold shadow-md p-4 md:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 font-sans">
+            <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-xs font-bold bg-gold text-white px-2 py-0.5 tracking-wider">直前の注文あり</span>
+                    <span id="reopenOrderIdText" class="font-mono font-bold text-sm md:text-base text-zinc-900"></span>
+                    <span id="reopenOrderMetaText" class="text-xs text-zinc-500"></span>
+                </div>
+                <p class="text-xs text-zinc-500 mt-1">レジ提示用の注文ID・QRコードを再表示できます（送信から2時間有効）。</p>
+            </div>
+            <button type="button" id="btnReopenOrderQr" class="w-full sm:w-auto flex-shrink-0 bg-black hover:bg-gold text-white font-bold text-xs md:text-sm px-5 py-3 tracking-wider transition-colors duration-300">
+                QRコードを再表示
+            </button>
         </div>
 
         <form id="orderForm" class="bg-white shadow-xl rounded-none p-6 md:p-10 border border-zinc-200">
@@ -276,6 +291,10 @@
         // ==========================================
         const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbw2FoVt4QU3abQsrXTrIa3g_GilrP729RBQrPiF84t2-Q87TZ9bKvxp2hF4gN2lUdpYVg/exec";
 
+        // 直前の注文QRコード再表示用（保存から2時間で自動削除）
+        const LAST_ORDER_STORAGE_KEY = 'sunrise_burger_last_order_qr';
+        const ORDER_EXPIRATION_MS = 2 * 60 * 60 * 1000; // 2時間
+
         // スプレッドシートから動的に取得するため空配列で初期化
         let products = [];
 
@@ -291,6 +310,109 @@
             const dd = String(now.getDate()).padStart(2, '0');
             const randomStr = Math.random().toString(36).substring(2, 6).toUpperCase();
             return `ORD-${yyyy}${mm}${dd}-${randomStr}`;
+        }
+
+        // QRコード描画共通関数
+        function renderOrderQrCode(orderId) {
+            document.getElementById('displayOrderId').textContent = orderId;
+            const qrContainer = document.getElementById('orderQrCode');
+            qrContainer.innerHTML = ''; // 既存のQRコードをクリア
+            new QRCode(qrContainer, {
+                text: orderId,
+                width: 160,
+                height: 160,
+                colorDark: "#1C1C1C",
+                colorLight: "#FFFFFF",
+                correctLevel: QRCode.CorrectLevel.M
+            });
+        }
+
+        // 完了モーダル表示共通関数
+        function openSuccessModal() {
+            successModal.classList.remove('hidden');
+            document.body.classList.add('modal-open');
+            setTimeout(() => {
+                successModal.classList.remove('opacity-0');
+                successModalContent.classList.remove('scale-95');
+            }, 10);
+        }
+
+        // 直前の注文データをlocalStorageに保存（2時間有効）
+        function saveLastOrderToStorage(orderData) {
+            const now = Date.now();
+            const payload = {
+                orderId: orderData.orderId,
+                totalAmount: orderData.totalAmount,
+                orderSummaryText: orderData.orderSummaryText,
+                timestamp: now,
+                savedTimeText: new Date(now).toLocaleTimeString('ja-JP', {
+                    hour: '2-digit',
+                    minute: '2-digit'
+                })
+            };
+            localStorage.setItem(LAST_ORDER_STORAGE_KEY, JSON.stringify(payload));
+            syncReopenOrderBanner();
+        }
+
+        // 有効な注文データか判定（2時間経過していたら削除）
+        function getValidLastOrder() {
+            const raw = localStorage.getItem(LAST_ORDER_STORAGE_KEY);
+            if (!raw) return null;
+
+            try {
+                const parsed = JSON.parse(raw);
+                const isExpired =
+                    !parsed.orderId ||
+                    typeof parsed.timestamp !== 'number' ||
+                    Date.now() - parsed.timestamp > ORDER_EXPIRATION_MS;
+
+                if (isExpired) {
+                    localStorage.removeItem(LAST_ORDER_STORAGE_KEY);
+                    return null;
+                }
+                return parsed;
+            } catch (e) {
+                console.error('注文履歴の読み込みエラー:', e);
+                localStorage.removeItem(LAST_ORDER_STORAGE_KEY);
+                return null;
+            }
+        }
+
+        // 再表示バナーの表示状態を同期
+        function syncReopenOrderBanner() {
+            const banner = document.getElementById('reopenOrderBanner');
+            const idText = document.getElementById('reopenOrderIdText');
+            const metaText = document.getElementById('reopenOrderMetaText');
+            if (!banner) return;
+
+            const validOrder = getValidLastOrder();
+            if (!validOrder) {
+                banner.classList.add('hidden');
+                return;
+            }
+
+            if (idText) idText.textContent = validOrder.orderId;
+            if (metaText) {
+                const parts = [];
+                if (validOrder.savedTimeText) parts.push(`${validOrder.savedTimeText} 送信`);
+                if (typeof validOrder.totalAmount === 'number') {
+                    parts.push(`¥${validOrder.totalAmount.toLocaleString()}`);
+                }
+                metaText.textContent = parts.length > 0 ? `(${parts.join(' / ')})` : '';
+            }
+            banner.classList.remove('hidden');
+        }
+
+        // 再表示ボタン押下時の処理
+        function handleReopenOrderQr() {
+            const validOrder = getValidLastOrder();
+            if (!validOrder) {
+                syncReopenOrderBanner();
+                alert('注文履歴の有効期限（2時間）が切れているか、データが存在しません。');
+                return;
+            }
+            renderOrderQrCode(validOrder.orderId);
+            openSuccessModal();
         }
 
         // スプレッドシートから最新の商品データを取得してメニューを描画
@@ -515,26 +637,12 @@
                 btnSubmit.textContent = "この内容で注文を確定する";
                 closeConfirmModal();
 
-                // ID注文の表示とQRコードの描画
-                document.getElementById('displayOrderId').textContent = generatedOrderId;
-                const qrContainer = document.getElementById('orderQrCode');
-                qrContainer.innerHTML = ''; // 既存のQRコードをクリア
-                new QRCode(qrContainer, {
-                    text: generatedOrderId,
-                    width: 160,
-                    height: 160,
-                    colorDark: "#1C1C1C",
-                    colorLight: "#FFFFFF",
-                    correctLevel: QRCode.CorrectLevel.M
-                });
+                // 直前の注文をlocalStorageに保存（2時間有効）
+                saveLastOrderToStorage(orderData);
 
-                // 成功モーダルの表示
-                successModal.classList.remove('hidden');
-                document.body.classList.add('modal-open');
-                setTimeout(() => {
-                    successModal.classList.remove('opacity-0');
-                    successModalContent.classList.remove('scale-95');
-                }, 10);
+                // ID注文の表示とQRコードの描画・モーダル表示
+                renderOrderQrCode(generatedOrderId);
+                openSuccessModal();
                 
                 // フォームのリセット
                 document.getElementById('orderForm').reset();
@@ -558,9 +666,18 @@
             setTimeout(() => {
                 successModal.classList.add('hidden');
                 document.body.classList.remove('modal-open');
+                syncReopenOrderBanner();
                 window.scrollTo({ top: 0, behavior: 'smooth' });
             }, 300);
         });
+
+        // 再表示ボタンのイベント登録と初期チェック・定期期限チェック
+        const btnReopenOrderQr = document.getElementById('btnReopenOrderQr');
+        if (btnReopenOrderQr) {
+            btnReopenOrderQr.addEventListener('click', handleReopenOrderQr);
+        }
+        syncReopenOrderBanner();
+        setInterval(syncReopenOrderBanner, 60 * 1000);
 
         // ページ読み込み時にスプレッドシートから最新メニューを取得
         loadProductsAndRender();

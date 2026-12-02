@@ -606,6 +606,7 @@
                 return;
             }
 
+            if (btnSubmit.disabled) return;
             btnSubmit.disabled = true;
             btnSubmit.textContent = "送信中...";
 
@@ -633,15 +634,11 @@
                 body: JSON.stringify(orderData)
             })
             .then(() => {
-                btnSubmit.disabled = false;
-                btnSubmit.textContent = "この内容で注文を確定する";
-                closeConfirmModal();
-
-                // 直前の注文をlocalStorageに保存（2時間有効）
+                // GAS側でのスプレッドシート記録・メール送信が完了し、完了モーダルを表示するタイミング
                 saveLastOrderToStorage(orderData);
+                renderOrderQrCode(orderData.orderId);
 
-                // ID注文の表示とQRコードの描画・モーダル表示
-                renderOrderQrCode(generatedOrderId);
+                closeConfirmModal();
                 openSuccessModal();
                 
                 // フォームのリセット
@@ -651,6 +648,9 @@
                     updateRowUI(id);
                 });
                 calcTotal();
+
+                btnSubmit.disabled = false;
+                btnSubmit.textContent = "この内容で注文を確定する";
             })
             .catch(error => {
                 btnSubmit.disabled = false;
